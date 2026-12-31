@@ -818,19 +818,34 @@ test('详情折叠：head 里的按钮不会误触发折叠', async () => {
   assert.match(src, /e\.target\.closest\('button'\)/, '点刷新等按钮时不该折叠卡片')
 })
 
-test('顶部卡片布局：.index 是纵向流，卡片网格交给 .igroup', async () => {
+test('顶部服务索引：保留胶囊网格，内部采用 VS Code 扩展项结构', async () => {
   const css = await readFile(new URL('../web/panel.css', import.meta.url), 'utf8')
   const idx = css.match(/\.index \{[^}]+\}/)
   assert.ok(idx, '找不到 .index 规则')
-  // 踩过的坑：.index 用 grid 时，里面的 igroup / 折叠条 / 添加按钮
-  // 会被各塞进一个窄格子，表现成「全挤在左边一列」
   assert.match(idx[0], /flex-direction:\s*column/, '.index 必须是纵向流')
   assert.ok(!/display:\s*grid/.test(idx[0]), '.index 不能是 grid（会把整块压进一列）')
 
   const group = css.match(/\.igroup \{[^}]+\}/)
   assert.ok(group, '找不到 .igroup 规则')
-  assert.match(group[0], /display:\s*grid/, '.igroup 才是卡片网格')
-  assert.match(group[0], /minmax\(148px/, '卡片最小宽度 148px')
+  assert.match(group[0], /display:\s*grid/, '.igroup 保留胶囊网格')
+  assert.match(group[0], /minmax\(172px/, '一排多个，宽度不足时自动换行')
+  const card = css.match(/\.icard \{[^}]+\}/)
+  assert.ok(card, '找不到 .icard 规则')
+  assert.match(card[0], /border-radius:\s*12px/, '每个服务仍是独立圆角胶囊')
+})
+
+test('扩展列表行：三级文字、右侧状态与完整比例图标', async () => {
+  const [js, css] = await Promise.all([
+    readFile(new URL('../web/panel.js', import.meta.url), 'utf8'),
+    readFile(new URL('../web/panel.css', import.meta.url), 'utf8'),
+  ])
+  for (const cls of ['iname', 'idesc', 'imeta-sub', 'istate']) {
+    assert.ok(js.includes(`class="${cls}`), `服务行缺少 .${cls}`)
+  }
+  const icon = css.match(/\.sicon\.sicon-xl img \{[^}]+\}/)
+  assert.ok(icon, '找不到列表图标规则')
+  assert.match(icon[0], /object-fit:\s*contain/, '图标必须完整显示，不能裁切')
+  assert.ok(!/object-fit:\s*cover/.test(icon[0]), '列表图标不再 cover 铺满')
 })
 
 test('顶部卡片布局：分组条和添加按钮占满整行', async () => {

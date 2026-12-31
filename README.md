@@ -5,7 +5,7 @@
 [![license](https://img.shields.io/npm/l/dsh-checkin-all?style=flat-square&color=green)](./LICENSE)
 [![node](https://img.shields.io/node/v/dsh-checkin-all?style=flat-square&logo=node.js)](https://nodejs.org)
 [![dsh](https://img.shields.io/badge/dsh-%E2%89%A50.2.0-4B32C3?style=flat-square)](https://github.com/deepseek-ai/dsh)
-[![tests](https://img.shields.io/badge/tests-307%20passing-brightgreen?style=flat-square)](./test)
+[![tests](https://img.shields.io/badge/tests-337%20passing-brightgreen?style=flat-square)](./test)
 [![services](https://img.shields.io/badge/%E5%86%85%E7%BD%AE%E6%9C%8D%E5%8A%A1-15-2f6bff?style=flat-square)](#支持的服务)
 
 **签到 / 自动签到 / 每日签到 / 打卡 / 领积分 / 多账号 / DIY 自定义签到 / Epic 免费游戏 / 每周喜加一 / DeepSeek Harness 插件**
@@ -27,6 +27,8 @@
 ### 1. 内置 15 个服务，开箱即用
 
 各服务的登录方式见下方「支持的服务」。Windows 和 Linux 上使用 [Qoder](#qoder) 需要个人访问令牌（PAT）。
+
+面板上每个服务都配了官方图标（打包在 `web/icons/` 里，离线可用），卡片和详情页标题左边一眼能认出来；自定义服务没有图标时用品牌色首字母徽章兜底。
 
 ### 2. 没有的服务？自己 DIY 一个
 
@@ -110,7 +112,7 @@ Epic 每周四（北京时间周五 0:00 前后）换一批免费游戏，忘了
 | [Qoder](#qoder) | 面板或环境变量提供 PAT，macOS 也支持本机 App 登录 | 积分 | ✅ | **北京时间 10:00 起** |
 | Trae | 本机 Trae App / Trae CLI 登录（自动读），也可面板加令牌 | 积分 | ✅ | **北京时间** |
 | 豆包 | 登录 Cookie（面板「配置 Cookie」，或从本机豆包/浏览器读） | 额度 | ✅ | **北京时间** |
-| 华为 CodeArts | 浏览器登录（点一下授权，自动拿 AK/SK；也可手填） | 积分 | ✅ | **北京时间** |
+| 华为 CodeArts | 浏览器登录（自动续期；也可手填 AK/SK） | 积分 | ✅ | **北京时间** |
 | 腾讯 WorkBuddy | 浏览器登录（点一下授权，打开国内版授权页；也可手贴 token） | 积分 | ✅ | **北京时间** |
 | 腾讯 WorkBuddy 国际版 | 浏览器登录（点一下授权，打开国际版 `workbuddy.ai` 授权页；也可手贴 token） | 积分 | ✅ | **北京时间** |
 | 商汤小浣熊 | 点「登录」弹一个独立浏览器窗口，自己登录即自动取 token（也可手贴 Cookie） | 积分 | ✅ | **北京时间** |
@@ -391,6 +393,14 @@ x-signature: md5("<unix 秒>" + <盐> + "<请求体原文>")     # GET 的请求
 
 未验证：盐与签名算法来自客户端 bundle 明文，服务端改版就要跟着换（`test/signin-sign.test.js` 会先红）。
 
+**2026-12-17 起：网关按 User-Agent 判「真客户端」**。非浏览器 UA（旧版发的 `MiniMaxCode`）调
+`claim` 仍会返回 HTTP 200，但那是**合成响应**——`claim_id` 约等于当前毫秒时间戳、`expire_at_ms`
+是 `now + 30 天`，积分不会进账本，面板却记成「签到成功」。现在 `lib/signin.js` 发官方桌面端的浏览器
+UA，并且 `lib/providers/minimax.js` 领完会读服务端账本（`GET /minimax-cloud/api/v1/credit/details`，
+`credit_type=2` 的当天入账）复核：账本没多出这一笔就不算签到成功，返回 `failed` 让调度稍后重试；
+面板显示已领但账本没有时也会用新 UA 再尝试补领。账本读不到时退回信接口结果并标明「未能复核」。
+`fetchCredits` 显式带 `page_size=100` 并翻页——默认每页只给 20 条，账本攒多了累计值会少算。
+
 **401 已经定论（2026-11-26 真签成功）**：签到服务只认**国内站**（`account.minimax.cn` 设备码登录，
 `prod/cn` 命名空间）签出来的 token；海外 `prod/en` 那份在 `agent.minimax.io` / `agent.minimax.cn` /
 `agent.minimaxi.com` 上都是 `invalid access token`，token 本身没坏（能正常刷新）。
@@ -609,22 +619,32 @@ POST .../v1/ops/claim   {"campaignId":"1","channel":"IDE"}                      
 POST .../v1/ops/confirm {"campaignId":"1"}                                                 确认
 ```
 
-- 凭据：**点面板的「登录」按钮，浏览器授权一次就有了**，不用手抠 AK/SK。
-  也可以手动配 `{ access_key_id, secret_access_key, security_token? }` 或 `set codearts`
+- 凭据：**点面板的「登录」按钮，浏览器授权一次，之后自动续期**，不用手抠 AK/SK。
+  旧版 ticket 登录和手动配置的 `{ access_key_id, secret_access_key, security_token? }` 仍兼容，
+  但它们没有 `refresh_token`，临时凭据到期后需要重新授权。
 
 #### 浏览器登录怎么走的
 
-和官方 CodeArts 插件同一条链路（`lib/providers/codearts-login.js`）：
+新版走官方 IAM OAuth（PKCE + DPoP，`lib/providers/codearts-refresh.js`，仅用 Node 内置 crypto）：
 
-1. 本地起回调服务器 `http://127.0.0.1:8791/authentication`（端口占用就换随机的）
-2. 打开 `auth.huaweicloud.com`，带上回调地址和 ticket
-3. 你在浏览器登录并同意授权，华为云把请求转回本地
-4. 用回调里的 secret 去 `snap-manager/v1/login/ticket` 换临时 AK/SK/security_token
-5. 自动写进 `secrets.json`，面板上就变「已登录」
+1. 本地起随机高位端口的回调服务器 `http://127.0.0.1:<port>/oauth/callback`
+2. 打开 `https://codearts.huaweicloud.com/portal/authorize`，带 `client_id=codearts-agent`、PKCE 挑战和 ticket
+3. 你在浏览器登录并同意授权，华为云把授权码回调到本地
+4. `POST https://sts.cn-north-4.myhuaweicloud.com/v1/oauth2/tokens`：用授权码 + `code_verifier`
+   和 DPoP proof 换临时 AK/SK/security_token（约 2 小时）以及 `refresh_token`
+5. 用新凭据调签名接口 `/v5/caller-identity` 取真实账号名，写入 `secrets.json` 对应账号
+6. 临时凭据距到期不足 10 分钟或已经过期时，用 `refresh_token` + 原 `code_verifier` + 持久化的
+   DPoP 私钥静默换新；新临时密钥和轮换后的 `refresh_token` 一起原子写回原账号。
+   按账号跨进程文件锁串行，避免并发消费同一个一次性 `refresh_token`
 
-拿到的 `security_token` 是华为云 STS 临时凭据，过期后重新点一次「登录」即可。
-- **不是所有账户都能签**：`is_credit_package=false`（Token 计费账户）直接判为没有这个活动
+`refresh_token` 失效、密码变更或授权被撤销后需要重新点一次「登录」。
+登录回调成功后旧 ticket 流程（`lib/providers/codearts-login.js`）保留作兼容代码。
+
+- **不是所有账户都能签**：`is_credit_package=false`（Token 计费账户）直接判为没有这个活动。
+  注意 `/snap-manager/v1/statistics/plugin` 返回的是**顶层业务对象**，不是 `{ code, data }`；
+  而 `/v1/ops/*` 是 envelope。解包时两者都要认，否则会把正常积分账户误判成非积分账户。
 - 幂等靠 `claimable` + `status`（`CLAIMED`/`CONFIRMED`/`CONSUMED` 算已领），不会重复 POST
+- 多账号：同一账号重新授权更新原条目，新账号追加到 `accounts[]`，不会覆盖已有账号
 
 签名有三个坑（实现里都处理了，`test/providers.test.js` 有逐字节比对）：
 
@@ -695,16 +715,22 @@ POST {endpoint}/v2/billing/meter/get-user-resource         余额
 - **当天登录一次**，有效期就从「当天 24:00」延长到 **7 天**（这就是「打卡」的全部意义）
 - 免费版 300 积分/日；个人升级版 500/日 + 10000/月；企业版 1000/日/人 + 30000/月
 
-所以插件的「签到」= 用你的登录态读一遍账户，确认今天的额度到账了、顺手发一次心跳续期：
+所以插件的「签到」= 用你的登录态读一遍账户，确认今天的额度到账了、顺手发一次心跳续期；
+如果流水里还没有今天的 `daily_grant`，再按官方桌面端的**两步领取**补一次：
 
 ```
 GET  /api/web/points/v1/balance                                余额（available_points / user_category）
 GET  /api/web/points/v2/bills?paging.limit=20&type=all         积分流水（biz_type=daily_grant / daily_expire）
 POST /api/web/auth/v1/devices_current_heartbeat                登录心跳（当日登录 → 有效期延长到 7 天）
+GET  /api/web/office/v3/setting_info                           激活当日 Web 会话（团队号走 /api/web/org/user/office/v1/setting_info）
+POST /api/web/desktop/v1/login/points/grant                    领取每日积分（空 body，返回 data.granted）
 ```
 
 判定：流水里今天有 `biz_type=daily_grant` → `already_claimed`（已到账，不动）；
-没有 → 发心跳 → 再查一次流水，到账了就 `claimed`，还没到就 `not_yet`（服务端延迟，稍后自动重试）。
+没有 → 发心跳 → 再查一次流水，到账了就 `claimed`；还没到 → `setting_info` + `points/grant` 两步领取：
+`granted:true` 本次领到（`claimed`），`granted:false` 今日已领过（`already_claimed`），
+都还没成 / 5xx / 网络错误 → `not_yet`（稍后自动重试）；401 仍转 `needs_login`。
+面板读流水为空时也会看 `setting_info` 的 `daily_point_claim`（`status=claimed` 即显示已领）。
 
 **登录：点卡片上的「登录」，弹一个窗口，你自己登（`lib/providers/xiaohuanxiong-login.js`）**
 
@@ -818,10 +844,11 @@ dsh-checkin-all set teleagent "整条 Cookie 串" --name 主号
 
 - **零配置**：本机装了 LobsterAI 桌面端并登录着的，自动**只读**它的 SQLite（macOS `~/Library/Application Support/LobsterAI/lobsterai.sqlite`，Windows `%APPDATA%\LobsterAI\`，Linux `~/.config/LobsterAI/`）里 `kv` 表的 `auth_tokens` / `auth_user`，不用重新登录
 - **也可以点「登录」**：在浏览器里打开 LobsterAI 门户登录页，登完回调到本机、自动换令牌保存，每登一次加一个账号（同一个账号再登录是更新那条）
-- **VPS / 远程登录**：回调地址是 `http://127.0.0.1:<随机端口>/auth/callback`，只在这台运行插件的机器上有效。插件跑在 VPS 上时，在你自己的电脑浏览器里登录完会**打不开**这个地址（正常现象）——把地址栏里那一整条地址（含 `code=…&state=…`）复制下来：
+- **VPS 上和其他服务一样**：本机 `bash scripts/sync-to-vps.sh <ssh目标>` 会把 `lobsterai.sqlite` 一起同步过去（`deploy-vps.sh` 生成的环境变量里带 `LOBSTERAI_DATA_DIR`），VPS 上不用登录、直接读就行；过期了重跑一次同步。想手动配也可以用 `dsh-checkin-all set lobsterai '<accessToken>,<refreshToken>'`（或面板「配置凭据」粘贴 `auth_tokens` 的 JSON）
+- **VPS / 远程点「登录」**：LobsterAI 门户只把授权码回调到 `http://127.0.0.1:<随机端口>/auth/callback`（官方桌面端就是这么登的，不像 WorkBuddy / OfficeAce 那样服务端按 state 轮询），所以远程时多一步：在你自己电脑的浏览器里登录完，页面会**打不开**这个 127.0.0.1 地址（正常现象），把地址栏里那一整条地址（含 `code=…&state=…`）复制回来——
   - 面板：登录弹窗下面的输入框粘贴 → 点「提交回调地址」
   - 命令行：`dsh-checkin-all login lobsterai` 后直接粘贴到终端回车
-  插件校验 state 后就会换令牌保存。也可以干脆不登录：在本机 LobsterAI 桌面端已登录的电脑上复制令牌，用 `dsh-checkin-all set lobsterai '<accessToken>,<refreshToken>'`（或面板「配置凭据」粘贴 `auth_tokens` 的 JSON），之后自动续期
+  插件校验 state 后就会换令牌保存。在本机（浏览器和插件同一台机器）点「登录」不需要粘贴，和别的服务一样自动完成
 - **多账号**：本机桌面端那个号 + 面板添加的号一起签；手动加了和本机同一个号的，以手动那条为准，不重复签
 - 令牌过期自动用 refreshToken 续期，新令牌写回 `secrets.json`（手动账号）或 `manual.lobsterai.localRefreshed`（本机账号，不改桌面端数据）；续期被拒显示「登录已过期」
 - 「今天」按**北京时间**算（活动时区 `Asia/Shanghai`）
@@ -928,6 +955,9 @@ node --test "test/*.test.js"
 - [@lingkai0123](https://github.com/lingkai0123)：定位「设置 → 自动签到」页面空白的根因，并给出修复方案（[#2](https://github.com/AIcivilization/dsh-checkin-all/issues/2)）
 - [@ink1453](https://github.com/ink1453)：修复 MiniMax Code 签到 HTTP 400/401——补上网关签名头、处理 307 丢 token、厘清区域账号结论（[#3](https://github.com/AIcivilization/dsh-checkin-all/pull/3)）
 - [@appllove](https://github.com/appllove) 定位了 Windows 上 Qoder 桌面登录识别问题（[#4](https://github.com/AIcivilization/dsh-checkin-all/issues/4)），复现了换轮前误记「今天已签」的情况并提出修复方案（[#5](https://github.com/AIcivilization/dsh-checkin-all/issues/5)）。
+- [@TTcheng](https://github.com/TTcheng)：定位 MiniMax Code 12-17 起签到「合成成功响应」不入账的根因——网关按 User-Agent 判真客户端，并给出浏览器 UA 与账本复核方案（[#6](https://github.com/AIcivilization/dsh-checkin-all/issues/6)）。
+- [@xiedou9](https://github.com/xiedou9) 核对了小浣熊桌面端的领取流程，并用余额、流水和网页领取结果定位了误报已领的问题（[#8](https://github.com/AIcivilization/dsh-checkin-all/issues/8)、[#10](https://github.com/AIcivilization/dsh-checkin-all/issues/10)）。
+- [@z291173301](https://github.com/z291173301)：修复 CodeArts 统计接口顶层对象被误读导致积分账户被误判的问题，并实现 IAM OAuth（PKCE + DPoP）登录与 `refresh_token` 自动续期、多账号写入修正（[#9](https://github.com/AIcivilization/dsh-checkin-all/pull/9)）。
 
 欢迎提 Issue 和 PR。
 

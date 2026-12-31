@@ -104,6 +104,38 @@ function providerOf(id) {
   return (STATUS && STATUS.providers || []).find(p => p.id === id) || null
 }
 
+/* ── 服务图标：内置服务用 web/icons/ 下打包好的官方 logo；自定义服务等没有图标的用品牌色首字母兜底 ── */
+const ICON_FILES = {
+  minimax: 'minimax.png',
+  lingxi: 'lingxi.png',
+  dumate: 'dumate.png',
+  astudio: 'astudio.png',
+  qoder: 'qoder.png',
+  trae: 'trae.png',
+  doubao: 'doubao.png',
+  codearts: 'codearts.png',
+  buddy: 'buddy.png',
+  'buddy-intl': 'buddy.png',
+  xiaohuanxiong: 'xiaohuanxiong.png',
+  teleagent: 'teleagent.png',
+  officeace: 'officeace.png',
+  epic: 'epic.svg',
+  lobsterai: 'lobsterai.png',
+}
+function serviceIcon(p, cls = '') {
+  const file = ICON_FILES[p.id]
+  const raw = String(p.short || p.name || p.id || '?').trim()
+  const initial = esc((raw[0] || '?').toUpperCase())
+  const brand = esc(p.color || '#6b7280')
+  const fallback = `<span class="logo-fallback"${file ? ' style="display:none"' : ''}>${initial}</span>`
+  const img = file
+    ? `<img src="${BASE}/icons/${file}" alt="" loading="lazy" draggable="false" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'">`
+    : ''
+  // 国际版和国内版共用同一个 logo：给国际版叠一个「国际」角标，卡片和标题里都能一眼分开
+  const badge = p.id === 'buddy-intl' ? '<span class="sicon-badge">国际</span>' : ''
+  return `<span class="sicon${cls ? ` ${cls}` : ''}${badge ? ' sicon-intl' : ''}" style="--brand:${brand}" aria-hidden="true">${img}${fallback}${badge}</span>`
+}
+
 /** 一张卡片（两行紧凑布局） */
 function cardHTML(p, { dragging = false } = {}) {
   const st = p.state || {}
@@ -115,52 +147,63 @@ function cardHTML(p, { dragging = false } = {}) {
   const needsLogin = lastOutcome === 'needs_login'
   const loggedIn = Boolean(p.account && p.account.loggedIn)
 
-  // 凭据文件还在、但服务端已经拒了（needs_login）：卡片要显示「已过期」，不能还写「已登录」
+  // 凭据文件还在、但服务端已经拒了（needs_login）：不能还写「已登录」
   const expired = needsLogin || (p.account && p.account.label === '登录已过期')
-  const loginMark = loggedIn && !expired
-    ? '<span class="cmark ok" aria-hidden="true">✓</span>'
-    : '<span class="cmark bad" aria-hidden="true">✗</span>'
   const loginText = expired
     ? '已过期'
     : p.id === 'qoder' && !loggedIn ? '未配置'
     : p.noLogin ? (p.account && p.account.linked ? '已登录' : '手动标记') : loggedIn ? '已登录' : '未登录'
 
-  let checkMark
+  let checkKind
   let checkText
-  if (!loggedIn) {
-    checkMark = '<span class="cmark idle" aria-hidden="true">–</span>'
+  if (expired) {
+    checkKind = 'bad'
+    checkText = '需重登'
+  } else if (!loggedIn) {
+    checkKind = 'idle'
     checkText = '无法签'
   } else if (todayDone) {
-    checkMark = '<span class="cmark ok" aria-hidden="true">✓</span>'
+    checkKind = 'ok'
     checkText = p.id === 'epic' ? '本周已领' : last && last.points > 0 ? `已签 +${last.points}` : '已签'
   } else if (lastOutcome === 'to_claim') {
-    // 有东西等你自己去领（Epic 免费游戏）
-    checkMark = '<span class="cmark warn" aria-hidden="true">!</span>'
+    checkKind = 'warn'
     checkText = '待领取'
   } else if (benign) {
-    checkMark = '<span class="cmark idle" aria-hidden="true">–</span>'
+    checkKind = 'idle'
     checkText = lastOutcome === 'no_task' ? (p.id === 'epic' ? '本周没有' : '无任务') : '未到轮次'
   } else if (last && !last.ok) {
-    checkMark = '<span class="cmark bad" aria-hidden="true">✗</span>'
+    checkKind = 'bad'
     checkText = '上次失败'
   } else {
-    checkMark = '<span class="cmark warn" aria-hidden="true">○</span>'
+    checkKind = 'warn'
     checkText = '未签'
   }
 
-  // Epic 是按周领游戏，「连续天数」没意义
-  const streakText = st.streak && p.id !== 'epic' ? `连续 ${st.streak} 天` : ''
+  // VS Code 扩展列表式描述：一行说清当前状态，详细错误仍留在详情页
+  let description
+  if (expired) description = '登录已过期，请重新登录后再签到'
+  else if (!loggedIn) description = `${loginText}，登录后即可使用自动签到`
+  else if (todayDone) {
+    description = p.id === 'epic'
+      ? '已登录，本周免费游戏已领取'
+      : last && last.points > 0 ? `已登录，今日签到已获得 ${last.points} 积分` : '已登录，今日已完成签到'
+  } else if (lastOutcome === 'to_claim') description = p.id === 'epic' ? '已登录，本周有免费游戏待领取' : '已登录，有奖励待领取'
+  else if (lastOutcome === 'no_task') description = p.id === 'epic' ? '已登录，本周没有免费游戏' : '已登录，今天没有签到任务'
+  else if (lastOutcome === 'not_yet') description = '已登录，当前还未到签到轮次'
+  else if (last && !last.ok) description = '已登录，上次签到失败，请稍后重试'
+  else description = p.id === 'epic' ? '已登录，本周免费游戏尚未领取' : '已登录，今日还没有完成签到'
+
+  const streakText = p.id === 'epic' ? '每周免费游戏' : `连续 ${st.streak || 0} 天`
+  const scheduleText = on ? `每天 ${p.config.time} 自动签到` : '自动签到已关闭'
   return `<div class="icard${p.id === CURRENT ? ' on' : ''}${dragging ? ' dragging' : ''}"
       data-id="${esc(p.id)}" draggable="true" style="--brand:${esc(p.color)}"
       role="button" tabindex="0"
-      title="${esc(p.name)}｜${esc(loginText)}｜${esc(checkText)}${st.streak ? `｜连续 ${st.streak} 天` : ''}${on ? `｜每天 ${esc(p.config.time)}` : '｜自动签到已关闭'}">
-    <div class="ihead">
+      title="${esc(p.name)}｜${esc(loginText)}｜${esc(checkText)}${st.streak ? `｜连续 ${st.streak} 天` : ''}｜${esc(scheduleText)}">
+    ${serviceIcon(p, 'sicon-xl')}
+    <div class="imeta">
       <span class="iname">${esc(p.short)}</span>
-      <span class="istreak">${esc(streakText)}</span>
-    </div>
-    <div class="istat">
-      <span class="istat-item">${loginMark}<span class="itxt">${esc(loginText)}</span></span>
-      <span class="istat-item">${checkMark}<span class="itxt">${esc(checkText)}</span></span>
+      <span class="idesc${expired || (last && !last.ok) ? ' bad-t' : ''}">${esc(description)}</span>
+      <div class="imeta-foot"><span class="imeta-sub">${esc(streakText)}</span><span class="istate ${checkKind}">${esc(checkText)}</span></div>
     </div>
   </div>`
 }
@@ -389,12 +432,12 @@ function renderDetail() {
   box.innerHTML = `
     <section class="card">
       <div class="card-head">
-        <h2 class="title-with-toggle">${esc(p.name)}${isEpic ? `
+        <h2 class="title-with-toggle">${serviceIcon(p, 'sicon-lg')}${esc(p.name)}${isEpic ? `
           <label class="toggle" title="关掉后首页不显示、不自动检查、不提醒，首页可随时再打开">
             <input type="checkbox" id="p-epic-show" checked><span class="track"><span class="knob"></span></span>
           </label>` : ''}</h2>
         <div class="head-actions">
-          ${canLogin && (!account.loggedIn || expiredNow || isBuddy || p.id === 'epic' || WINDOW_LOGIN_IDS.includes(p.id)) ? `<button class="btn tiny" id="btn-login">${p.id === 'epic' && account.linked ? '再加一个账号' : '登录'}</button>` : ''}
+          ${canLogin && (!account.loggedIn || expiredNow || isBuddy || p.id === 'epic' || p.id === 'lobsterai' || WINDOW_LOGIN_IDS.includes(p.id)) ? `<button class="btn tiny" id="btn-login">${p.id === 'epic' && account.linked ? '再加一个账号' : '登录'}</button>` : ''}
           ${canManual ? '<button class="btn tiny" id="btn-cred">配置凭据</button>' : ''}
           ${isQoder ? '<button class="btn tiny" id="btn-qoder">配置令牌</button>' : ''}
           ${isDoubao ? '<button class="btn tiny" id="btn-doubao">配置 Cookie</button>' : ''}
@@ -1247,7 +1290,7 @@ function renderEpicHome() {
     + (games && epicHoliday(games, upcoming || []) ? ' <span class="echip holiday">🎁 假日神秘游戏</span>' : '')
   box.innerHTML = `
     <div class="card-head">
-      <h2 class="ehome-title" id="ehome-toggle" role="button" tabindex="0" aria-expanded="${!folded}" title="${folded ? '点一下展开' : '点一下收起'}"><span class="chev">${folded ? '▸' : '▾'}</span>Epic 每周免费游戏 ${chip}</h2>
+      <h2 class="ehome-title" id="ehome-toggle" role="button" tabindex="0" aria-expanded="${!folded}" title="${folded ? '点一下展开' : '点一下收起'}"><span class="chev">${folded ? '▸' : '▾'}</span>${serviceIcon(p)}Epic 每周免费游戏 ${chip}</h2>
       <div class="head-actions">
         ${linked ? '' : '<button class="btn tiny" id="ehome-login" title="登录后自动查游戏库，领完不用手动标记">登录 Epic</button>'}
         <button class="btn tiny" id="ehome-more" title="登录账号、开关、领取记录">详情</button>
@@ -1595,17 +1638,18 @@ async function startLogin(id, opts = {}) {
     // 回调是 127.0.0.1 本地地址的服务（LobsterAI）：VPS / 远程时浏览器打不开回调页，可以粘贴回调地址
     const remoteCallback = Boolean(info.remote && info.callbackUri)
     const pasteBox = $('#login-paste')
-    if (pasteBox) {
-      pasteBox.classList.toggle('hidden', !remoteCallback)
-      if (remoteCallback) {
-        if ($('#login-paste-hint')) {
-          $('#login-paste-hint').textContent =
-            `回调地址是 ${info.callbackUri}，只在这台运行插件的机器上有效。如果插件跑在 VPS / 另一台电脑上，`
-            + '浏览器登录完打不开这个地址是正常的：把地址栏里那一整条地址（http://127.0.0.1:…/auth/callback?code=…）复制下来，粘贴到下面提交即可。'
-        }
-        if ($('#login-callback-input')) $('#login-callback-input').value = ''
-        if ($('#login-paste-msg')) $('#login-paste-msg').textContent = ''
+    const pasteToggle = $('#login-paste-toggle')
+    // 默认收起来：弹窗先和别的服务一样只显示链接 + 等待；VPS 上打不开 127.0.0.1 时点那行字再展开
+    if (pasteBox) pasteBox.classList.add('hidden')
+    if (pasteToggle) pasteToggle.classList.toggle('hidden', !remoteCallback)
+    if (remoteCallback) {
+      if ($('#login-paste-hint')) {
+        $('#login-paste-hint').textContent =
+          `回调地址是 ${info.callbackUri}，只在这台运行插件的机器上有效。浏览器登录完会跳到这个地址、打不开是正常的：`
+          + '把地址栏里那一整条地址（http://127.0.0.1:…/auth/callback?code=…）复制下来，粘贴到下面提交即可。'
       }
+      if ($('#login-callback-input')) $('#login-callback-input').value = ''
+      if ($('#login-paste-msg')) $('#login-paste-msg').textContent = ''
     }
     // 浏览器授权式登录没有设备码：把码框藏起来，只留「去授权」链接
     const codeBox = $('#login-code') && $('#login-code').closest('.code-box')
@@ -1631,10 +1675,9 @@ async function startLogin(id, opts = {}) {
         $('#login-status').textContent = '等待你在那个窗口里登录…'
       } else {
         const site = id === 'buddy' ? 'WorkBuddy 登录页' : id === 'buddy-intl' ? 'WorkBuddy 国际版登录页' : id === 'lobsterai' ? 'LobsterAI 登录页' : '华为云登录页'
-        $('#login-hint').textContent = (info.opened
+        $('#login-hint').textContent = info.opened
           ? `已在浏览器打开${site}。在那里登录并同意授权，这个窗口会自动完成（${mins} 分钟内有效）。`
-          : `浏览器没自动打开的话，点下面的链接登录并授权（${mins} 分钟内有效）。`)
-          + (remoteCallback ? '插件跑在 VPS / 另一台电脑上时，浏览器登完打不开 127.0.0.1 回调地址是正常的，把地址栏里那一整条地址贴到下面提交即可。' : '')
+          : `浏览器没自动打开的话，点下面的链接登录并授权（${mins} 分钟内有效）。`
         $('#login-status').textContent = '等待浏览器授权…'
       }
     } else {
@@ -1771,6 +1814,15 @@ const submitLoginCallback = async () => {
   }
 }
 if ($('#login-callback-submit')) $('#login-callback-submit').onclick = submitLoginCallback
+if ($('#login-paste-open')) $('#login-paste-open').onclick = (e) => {
+  e.preventDefault()
+  const box = $('#login-paste')
+  if (box) box.classList.remove('hidden')
+  const toggle = $('#login-paste-toggle')
+  if (toggle) toggle.classList.add('hidden')
+  const input = $('#login-callback-input')
+  if (input) input.focus()
+}
 $('#copy-code').onclick = async () => {
   const code = $('#login-code').textContent
   try {
